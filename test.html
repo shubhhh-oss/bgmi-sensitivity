@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>Sensitivity phone test</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" aria-hidden="true"></canvas>
+<main id="panel">
+  <h1 id="title">Phone test</h1>
+  <p id="text">Checks gyro and touch before we build the drills. Hold your phone sideways, as you do in BGMI, then tap Start and allow motion.</p>
+  <p id="details" hidden></p>
+  <ul id="results" hidden></ul>
+  <div class="actions">
+    <button id="go">Start</button>
+    <button id="copy" class="plain" hidden>Copy results</button>
+  </div>
+</main>
+<div id="live" hidden></div>
+<div id="rotate">Turn off rotation lock and hold the phone sideways</div>
+<script type="module" src="src/sensor-test.js"></script>
+</body>
+</html>
