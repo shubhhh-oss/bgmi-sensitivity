@@ -1,5 +1,6 @@
-import { createBlock, project } from "./drills.js";
+import { createBlock } from "./drills.js";
 import { createIntegrator, hasRate } from "./motion.js";
+import { drawRoom } from "./room.js";
 
 const $ = (id) => document.getElementById(id);
 const phone = createIntegrator();
@@ -32,74 +33,10 @@ export async function startGyro() {
   return null;
 }
 
-function drawRange(ctx, w, h, cam, view, block) {
-  ctx.fillStyle = "#0b0b0b";
-  ctx.fillRect(0, 0, w, h);
-  const step = view > 40 ? 10 : view > 20 ? 5 : 2;
-  const at = (yaw, pitch) => project(yaw, pitch, cam, view, w, h);
-  const line = (points) => {
-    let pen = false;
-    for (const p of points) {
-      if (!p) { pen = false; continue; }
-      if (pen) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-      pen = true;
-    }
-  };
-  const around = (centre, reach) => {
-    const out = [];
-    for (let v = Math.floor((centre - reach) / step) * step; v <= centre + reach; v += step) out.push(v);
-    return out;
-  };
-  const yaws = around(cam.yaw, view * 0.8);
-  const pitches = around(cam.pitch, view * 0.6).filter((p) => Math.abs(p) <= 80);
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = "#2c2c2c";
-  ctx.beginPath();
-  for (const y of yaws) line(pitches.map((p) => at(y, p)));
-  for (const p of pitches) if (p !== 0) line(yaws.map((y) => at(y, p)));
-  ctx.stroke();
-  ctx.strokeStyle = "#7a7a7a"; // the horizon
-  ctx.beginPath();
-  line(yaws.map((y) => at(y, 0)));
-  ctx.stroke();
-
-  if (block) {
-    const spot = at(block.target.yaw, block.target.pitch);
-    const radius = (block.size / view) * w;
-    if (spot && spot.x > -radius && spot.x < w + radius && spot.y > -radius && spot.y < h + radius) {
-      ctx.fillStyle = "#f4f4f4";
-      ctx.beginPath();
-      ctx.arc(spot.x, spot.y, radius, 0, 7);
-      ctx.fill();
-    } else {
-      const right = spot ? spot.x > w / 2 : block.target.yaw > cam.yaw;
-      const dir = right ? 1 : -1;
-      const x = right ? w - 70 : 70;
-      const y = spot ? Math.min(h - 40, Math.max(40, spot.y)) : h / 2;
-      ctx.strokeStyle = "#f4f4f4";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(x - 8 * dir, y - 14); ctx.lineTo(x + 8 * dir, y); ctx.lineTo(x - 8 * dir, y + 14);
-      ctx.stroke();
-    }
-  }
-  ctx.save(); // difference keeps the crosshair visible on the white target
-  ctx.globalCompositeOperation = "difference";
-  ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  const g = block?.firing ? 7 : 4;
-  for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    ctx.moveTo(w / 2 + x * g, h / 2 + y * g);
-    ctx.lineTo(w / 2 + x * (g + 9), h / 2 + y * (g + 9));
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-// Runs tries until next() returns null. next() gives {gain, label, warmup}.
+// Runs tries until next() returns null. next() gives {drill, gain, name, hint, intro, warmup, after}.
+// after: seconds left in this drill after the try, for the timer.
 // onScore gets each finished, scored try. onEnd gets "done", "stopped" or "nogyro".
-export function runRange({ input, drill, view, bigTurn, hint, next, onScore, onEnd }) {
+export function runRange({ input, view, next, onScore, onEnd }) {
   const canvas = $("view");
   const ctx = canvas.getContext("2d");
   const range = $("range");
@@ -121,9 +58,9 @@ export function runRange({ input, drill, view, bigTurn, hint, next, onScore, onE
     current = next();
     if (!current) return end("done");
     block = null;
-    wait = current.warmup ? 3.5 : 1.3;
-    $("count").textContent = current.label;
-    say(current.warmup ? "Warm-up" : "Ready", current.warmup ? hint : "");
+    wait = current.intro ? 3.5 : 0.9;
+    $("fire").hidden = !(current.drill === "targets" || current.drill === "small");
+    say(current.intro ? current.name : "New speed", current.intro ? current.hint : "");
   }
   function end(why) {
     cancelAnimationFrame(frame);
@@ -137,7 +74,12 @@ export function runRange({ input, drill, view, bigTurn, hint, next, onScore, onE
     onEnd(why);
   }
   const down = (e) => {
-    if (finger || e.target.closest("button")) return;
+    if (e.target.closest("#stop")) return;
+    if (input === "gyro" || e.target.closest("#fire")) {
+      block?.shoot(cam);
+      return;
+    }
+    if (finger) return;
     finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
   };
   const move = (e) => {
@@ -180,11 +122,11 @@ export function runRange({ input, drill, view, bigTurn, hint, next, onScore, onE
       wait = Math.max(wait, 1.3);
       say("Turn your phone sideways");
     } else if (!block) {
-      if (title.textContent === "Turn your phone sideways") say("Ready");
+      if (title.textContent === "Turn your phone sideways") say(current.name, current.hint);
       wait -= dt;
       cam = { yaw: 0, pitch: 0 };
       if (wait <= 0) {
-        block = createBlock({ drill, view, bigTurn });
+        block = createBlock({ drill: current.drill, view });
         say("");
       }
     } else {
@@ -197,7 +139,9 @@ export function runRange({ input, drill, view, bigTurn, hint, next, onScore, onE
         if (range.hidden) return;
       }
     }
-    drawRange(ctx, w, h, cam, view, block);
+    const left = current.after + (block ? block.left : 7);
+    $("count").textContent = `${current.warmup ? "Warm-up" : "Time"} ${Math.ceil(left)}`;
+    drawRoom(ctx, w, h, cam, view, block);
   }
 
   range.hidden = false;

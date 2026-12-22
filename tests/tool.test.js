@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { estimateScope, fitGain, sliderFor, turnFromCompass } from "../src/calibration.js";
-import { createBlock, project } from "../src/drills.js";
+import { createBlock, errorTo } from "../src/drills.js";
+import { camera, direction } from "../src/room.js";
 import { adjust, buildTable } from "../src/results.js";
 import { SESSIONS, viewWidth } from "../src/scopes.js";
 import { makeBlocks, pickBest } from "../src/search.js";
-import { emptyState, load, openSession, recordBlock, save, TOTAL_BLOCKS } from "../src/store.js";
+import { emptyState, load, openSession, recordBlock, save, totalBlocks } from "../src/store.js";
 
 function seeded(n) {
   return () => { n = (n * 1664525 + 1013904223) % 4294967296; return n / 4294967296; };
@@ -29,66 +30,87 @@ test("in-between scopes stay between their neighbours", () => {
   expect(estimateScope(8, a)).toBeLessThan(100);
   expect(estimateScope(2, a.slice(0, 1))).toBeNull();
 });
-test("each speed appears once in each half", () => {
-  const b = makeBlocks(2, 1, seeded(1));
-  expect(b.length).toBe(10);
-  expect(b.slice(0, 5).sort()).toEqual(b.slice(5).sort());
+const AIM = SESSIONS[0];
+const AIM_DRILLS = ["targets", "small", "track"];
+test("each drill meets every speed once", () => {
+  const b = makeBlocks(2, 1, AIM_DRILLS, seeded(1));
+  expect(b.length).toBe(15);
+  for (const d of AIM_DRILLS) expect(b.filter((x) => x.drill === d).map((x) => x.gain / 2).sort()).toEqual([0.6, 0.8, 1, 1.25, 1.6]);
 });
-test("finds a noisy simulated player's best speed", () => {
+test("finds a noisy simulated player's best speed, though drills differ in difficulty", () => {
   let close = 0;
+  const ease = { targets: 0, small: -20, track: 15 };
   for (let n = 1; n <= 300; n++) {
     const r = seeded(n * 7919);
     const best = 3 * (0.75 + 0.6 * r());
-    const run = { plan: makeBlocks(3, 1, r), blocks: [], result: null };
+    const plan = makeBlocks(3, 1, AIM_DRILLS, r);
+    const run = { plan, first: plan.length, blocks: [], result: null };
     while (!run.result) {
-      const gain = run.plan[run.blocks.length];
-      recordBlock(run, 80 - 90 * Math.log(gain / best) ** 2 + 4 * normal(r), r);
+      const { gain, drill } = run.plan[run.blocks.length];
+      recordBlock(run, AIM, 65 + ease[drill] - 60 * Math.log(gain / best) ** 2 + 6 * normal(r), r);
     }
-    expect(run.blocks.length).toBe(TOTAL_BLOCKS);
+    expect(run.blocks.length).toBe(totalBlocks(AIM));
     if (Math.abs(run.result.best / best - 1) < 0.12) close++;
   }
   console.log(`within 12%: ${close} of 300`);
   expect(close).toBeGreaterThan(255);
 });
 test("looks further when the best speed is outside the first range", () => {
-  const run = { plan: makeBlocks(1, 1, seeded(3)), blocks: [], result: null };
-  while (!run.result) recordBlock(run, 80 - 60 * Math.log(run.plan[run.blocks.length] / 2) ** 2, seeded(4));
+  const plan = makeBlocks(1, 1, AIM_DRILLS, seeded(3));
+  const run = { plan, first: plan.length, blocks: [], result: null };
+  while (!run.result) recordBlock(run, AIM, 80 - 60 * Math.log(run.plan[run.blocks.length].gain / 2) ** 2, seeded(4));
   expect(run.result.best).toBeCloseTo(2, 1);
 });
 
-// A simple player: aims at the target with a short delay and a limited hand speed.
+// A simple player: sees the nearest target late, has a limited hand speed, shoots when on it.
 function play(options, gain) {
   const block = createBlock({ ...options, random: seeded(5) });
   const cam = { yaw: 0, pitch: 0 };
   const late = [];
   let time = 0;
+  let rest = 0;
   while (!block.done && time < 40) {
-    late.push({ x: block.target.yaw - cam.yaw, y: block.target.pitch - cam.pitch });
+    const near = [...block.targets].sort((a, b) => errorTo(a, cam) - errorTo(b, cam))[0];
+    late.push({ x: near.yaw - cam.yaw, y: near.pitch - cam.pitch });
     const e = late.length > 9 ? late.shift() : { x: 0, y: 0 };
     const k = Math.min(1, 40 / Math.hypot(e.x * 1.6, e.y * 1.6));
     cam.yaw += e.x * 1.6 * k * gain / 60;
     cam.pitch += e.y * 1.6 * k * gain / 60;
+    rest -= 1 / 60;
+    if (rest <= 0 && errorTo(near, cam) < 0.8) { block.shoot(cam); rest = 0.25; }
     block.update(1 / 60, cam);
     time += 1 / 60;
   }
   return { block, time };
 }
-test("blocks end, and very slow or very fast speeds score worse", () => {
-  for (const drill of ["aim", "recoil"]) {
-    const options = { drill, view: viewWidth(1.3) };
-    const [slow, mid, fast] = [0.2, 2.5, 12].map((g) => play(options, g));
+test("every drill ends, and very slow or very fast speeds score worse", () => {
+  for (const drill of ["targets", "small", "track", "spray"]) {
+    const [slow, mid, fast] = [0.2, 2.5, 12].map((g) => play({ drill, view: viewWidth(1.3) }, g));
     for (const p of [slow, mid, fast]) expect(p.block.done).toBe(true);
     console.log(drill, [slow, mid, fast].map((p) => `${p.block.score.toFixed(0)} in ${p.time.toFixed(1)}s`).join(", "));
     expect(mid.block.score).toBeGreaterThan(slow.block.score);
     expect(mid.block.score).toBeGreaterThan(fast.block.score);
   }
 });
+test("shots hit only what is under the crosshair", () => {
+  const block = createBlock({ drill: "targets", view: 80, random: seeded(2) });
+  expect(block.targets.length).toBe(3);
+  expect(block.shoot({ yaw: 60, pitch: 60 })).toBe(false);
+  const { yaw, pitch } = block.targets[1];
+  expect(block.shoot({ yaw, pitch })).toBe(true);
+  expect(block.targets.length).toBe(3);
+  expect(block.targets.some((t) => t.yaw === yaw && t.pitch === pitch)).toBe(false);
+});
 test("view directions", () => {
-  const cam = { yaw: 0, pitch: 0 };
-  expect(project(0, 0, cam, 80, 800, 300)).toEqual({ x: 400, y: 150 });
-  expect(project(40, 0, cam, 80, 800, 300).x).toBeCloseTo(800);
-  expect(project(0, 10, cam, 80, 800, 300).y).toBeLessThan(150);
-  expect(project(170, 0, cam, 80, 800, 300)).toBeNull();
+  const eye = camera({ yaw: 0, pitch: 0 }, 80, 800, 300);
+  const at = (yaw, pitch) => eye.flat(eye.see(direction(yaw, pitch)));
+  expect(at(0, 0)).toEqual({ x: 400, y: 150 });
+  expect(at(40, 0).x).toBeCloseTo(800);
+  expect(at(0, 10).y).toBeLessThan(150);
+  const turned = camera({ yaw: 30, pitch: 10 }, 80, 800, 300);
+  const mid = turned.flat(turned.see(direction(30, 10)));
+  expect(mid.x).toBeCloseTo(400);
+  expect(mid.y).toBeCloseTo(150);
 });
 
 function memory() {
@@ -100,8 +122,8 @@ test("keeps finished tries when the page closes, and survives bad data", () => {
   const s = emptyState();
   s.measure.gyro.none = { slider: 300, ads: 300, turn: 270 };
   const run = openSession(s, SESSIONS[0], seeded(1));
-  expect(run.plan[0] / 3).toBeGreaterThan(0.59);
-  recordBlock(run, 50);
+  expect(run.plan[0].gain / 3).toBeGreaterThan(0.59);
+  recordBlock(run, AIM, 50);
   save(s, box);
   const back = load(box);
   expect(openSession(back, SESSIONS[0]).blocks.length).toBe(1);

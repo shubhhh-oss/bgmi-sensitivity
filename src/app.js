@@ -2,7 +2,7 @@ import { sliderFor, turnFromCompass } from "./calibration.js";
 import { runRange, startGyro } from "./range.js";
 import { adjust, buildTable } from "./results.js";
 import { ANCHORS, SESSIONS, SLIDER, anchor, viewWidth } from "./scopes.js";
-import { fitFor, load, openSession, recordBlock, save, startGain, TOTAL_BLOCKS } from "./store.js";
+import { fitFor, load, openSession, recordBlock, save, startGain, totalBlocks } from "./store.js";
 
 const page = document.getElementById("page");
 const state = load();
@@ -43,7 +43,7 @@ function steps() {
       const run = state.sessions[s.id];
       return {
         input, title: sessionName(s), ready: !!state.measure[input][s.scope], done: !!run?.result,
-        status: run?.result ? "Done" : run ? `${run.blocks.length} of ${TOTAL_BLOCKS}` : state.measure[input][s.scope] ? "" : "Measure first",
+        status: run?.result ? "Done" : run ? `${Math.round((100 * run.blocks.length) / totalBlocks(s))}%` : state.measure[input][s.scope] ? "" : "Measure first",
         open: () => intro(s),
       };
     }),
@@ -153,9 +153,17 @@ function measure(input, scope) {
   update();
 }
 
-const hints = {
-  gyro: { aim: "Tilt your phone to put the crosshair on each target, then follow it.", recoil: "Tilt your phone to keep the crosshair on the target while it fires." },
-  touch: { aim: "Drag to put the crosshair on each target, then follow it.", recoil: "Drag to keep the crosshair on the target while it fires." },
+const move = { gyro: "Tilt your phone to aim", touch: "Drag on the right to aim" };
+const shoot = { gyro: "tap anywhere to shoot", touch: "tap Fire with your left thumb" };
+const DRILL_TEXT = {
+  targets: { name: "Three targets", hint: (i) => `${move[i]} and ${shoot[i]}. Hit as many as you can.` },
+  small: { name: "Small target", hint: (i) => `${move[i]} and ${shoot[i]}. Small, exact moves.` },
+  track: { name: "Moving target", hint: (i) => `${move[i]}. Keep the crosshair on it, no shooting.` },
+  spray: { name: "Recoil", hint: (i) => `${move[i]}. The gun fires by itself. Hold the crosshair on the target.` },
+};
+const about = {
+  aim: "Three drills: three targets, a small target and a moving target. About 4 minutes.",
+  recoil: "One drill: hold the crosshair on the target while the gun fires. About 3 minutes.",
 };
 
 function intro(session, problem = "") {
@@ -170,44 +178,53 @@ function intro(session, problem = "") {
   };
   show(
     top(`${inputName[session.input]}: ${sessionName(session).toLowerCase()}`),
-    el("p", {}, hints[session.input][session.drill]),
-    el("p", {}, `${TOTAL_BLOCKS} short tries, about 3 minutes. The speed changes each time and stays hidden, so play naturally. Hold the phone as you do in a match.`),
+    el("p", {}, about[session.drill]),
+    el("p", {}, "The speed changes every few seconds and stays hidden, so play naturally. Hold the phone as you do in a match."),
     problem && el("p", { class: "error", role: "alert" }, problem),
-    again && el("p", {}, `Your last result: ${resultText(session)} Starting again replaces it.`),
+    again && el("p", {}, `Your last result: ${bestValue(session).value}%. ${resultText(session)} Starting again replaces it.`),
     el("div", { class: "actions" }, el("button", { onclick: go }, run && !again ? "Continue" : again ? "Test again" : "Start")),
   );
 }
 
+const toSlider = (session, gain) =>
+  sliderFor(gain, fitFor(state, session.input, session.scope), state.limits[session.input]);
+const bestValue = (session) => toSlider(session, state.sessions[session.id].result.best);
+
 function resultText(session) {
   const { result } = state.sessions[session.id];
-  const fit = fitFor(state, session.input, session.scope);
-  const of = (gain) => sliderFor(gain, fit, state.limits[session.input]);
-  const best = of(result.best);
-  return `${SLIDER[session.input][session.drill]} ${best.value}%, good from ${of(result.low).value} to ${of(result.high).value}.` +
-    (best.capped ? " You aim better faster than the slider allows, so this is its limit." : "") +
-    (!best.capped && result.edge ? " Your best may be further out. Set this value, measure again and repeat the drill." : "");
+  const { capped } = bestValue(session);
+  return `Good from ${toSlider(session, result.low).value} to ${toSlider(session, result.high).value}.` +
+    (capped ? " You aim better faster than the slider allows, so this is its limit." : "") +
+    (!capped && result.edge ? " Your best may be further out. Set this value, measure again and repeat the drill." : "");
 }
 
 function drill(session) {
   const run = openSession(state, session);
   keep();
-  let warm = 0;
+  let warm = false;
+  let shown = "";
   page.hidden = true;
   runRange({
-    input: session.input, drill: session.drill, view: viewWidth(anchor(session.scope).zoom),
-    bigTurn: session.input === "touch" && session.scope === "none", hint: hints[session.input][session.drill],
+    input: session.input, view: viewWidth(anchor(session.scope).zoom),
     next() {
       if (run.result) return null;
-      if (warm < 1) { warm++; return { gain: startGain(state, session), label: "Not scored", warmup: true }; }
-      return { gain: run.plan[run.blocks.length], label: `${run.blocks.length + 1} of ${TOTAL_BLOCKS}` };
+      const at = run.blocks.length;
+      const { drill: kind, gain } = run.plan[at];
+      const text = DRILL_TEXT[kind];
+      const step = { drill: kind, name: text.name, hint: text.hint(session.input), intro: shown !== kind, after: 0 };
+      shown = kind;
+      if (!warm) { warm = true; return { ...step, gain: startGain(state, session), warmup: true }; }
+      for (let i = at + 1; run.plan[i]?.drill === kind; i++) step.after += 7;
+      return { ...step, gain };
     },
-    onScore(score) { recordBlock(run, score); keep(); },
+    onScore(score) { recordBlock(run, session, score); keep(); },
     onEnd(why) {
       if (why === "nogyro") return intro(session, "No gyro readings arrived. Close this page, open it again and choose Allow.");
       if (why === "stopped") return home();
       const next = steps().find((s) => !s.done);
       show(
-        el("h1", {}, sessionName(session)),
+        el("h1", {}, `${SLIDER[session.input][session.drill]}, ${anchor(session.scope).name.toLowerCase()}`),
+        el("p", { class: "big" }, `${bestValue(session).value}%`),
         el("p", {}, resultText(session)),
         el("div", { class: "actions" },
           next && el("button", { onclick: next.open }, `Next: ${inputName[next.input].toLowerCase()}, ${next.title.toLowerCase()}`),

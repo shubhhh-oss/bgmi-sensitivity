@@ -1,5 +1,5 @@
 import { fitGain, gainFromTurn } from "./calibration.js";
-import { makeBlocks, pickBest } from "./search.js";
+import { level, makeBlocks, pickBest } from "./search.js";
 
 const KEY = "bgmi-sensitivity";
 export const emptyState = () => ({
@@ -33,19 +33,22 @@ export function startGain(state, { input, drill, scope }) {
   return fit.a + fit.b * (drill === "recoil" ? m.ads : m.slider);
 }
 
+const DRILLS = { aim: ["targets", "small", "track"], recoil: ["spray", "spray"] };
+// Five speeds a drill, then three finer ones.
+export const totalBlocks = (session) => DRILLS[session.drill].length * 8;
+
 export function openSession(state, session, random = Math.random) {
   if (!state.sessions[session.id] || state.sessions[session.id].result) {
-    state.sessions[session.id] = { plan: makeBlocks(startGain(state, session), 1, random), blocks: [], result: null };
+    const plan = makeBlocks(startGain(state, session), 1, DRILLS[session.drill], random);
+    state.sessions[session.id] = { plan, first: plan.length, blocks: [], result: null };
   }
   return state.sessions[session.id];
 }
 
-export const TOTAL_BLOCKS = 16;
-
-export function recordBlock(run, score, random = Math.random) {
-  run.blocks.push({ gain: run.plan[run.blocks.length], score });
+export function recordBlock(run, session, score, random = Math.random) {
+  run.blocks.push({ ...run.plan[run.blocks.length], score });
   if (run.blocks.length < run.plan.length) return;
-  const pick = pickBest(run.blocks);
-  if (run.plan.length < TOTAL_BLOCKS) run.plan.push(...makeBlocks(pick.best, 2, random, pick.edge));
+  const pick = pickBest(level(run.blocks, run.first));
+  if (run.plan.length === run.first) run.plan.push(...makeBlocks(pick.best, 2, DRILLS[session.drill], random, pick.edge));
   else run.result = pick;
 }

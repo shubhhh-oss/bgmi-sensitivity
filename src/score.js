@@ -1,10 +1,11 @@
 const clamp = (v) => Math.min(100, Math.max(0, v));
 
-// time: seconds to settle on the target, or null if it was missed.
-// overshoot: how far past the target, as a part of the distance to it.
-export function scoreFlick({ time, limit, overshoot }) {
-  if (time === null) return 0;
-  return clamp(100 * (1 - (time - 0.2) / (limit - 0.2)) - 25 * Math.min(1, overshoot / 0.25));
+// rate: hits a second that would score 100. Time since the last hit counts as part
+// of the next one, so the score is smoother than a whole number of hits.
+export function scoreShots({ hits, shots, lastHit, time, rate }) {
+  if (!hits) return 0;
+  const part = Math.min(0.9, (time - lastHit) / (lastHit / hits));
+  return clamp((100 * (hits + part)) / time / rate) * Math.sqrt(hits / shots);
 }
 
 // samples: [{error, dt}], with error measured in target sizes. Used for tracking and recoil.

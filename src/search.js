@@ -10,11 +10,20 @@ function shuffle(list, random) {
   return out;
 }
 
-// Every speed appears once in each half, so getting better or tired hits all speeds alike.
+// One set of speeds for each drill, each in its own order, so getting better or tired hits all speeds alike.
 // edge: -1 or 1 when the best speed was at the slow or fast end, so look further there.
-export function makeBlocks(centre, round, random = Math.random, edge = 0) {
+export function makeBlocks(centre, round, drills, random = Math.random, edge = 0) {
   const factors = round === 1 ? COARSE : edge ? [1, 1.25, 1.55].map((f) => f ** edge) : FINE;
-  return [...shuffle(factors, random), ...shuffle(factors, random)].map((f) => centre * f);
+  return drills.flatMap((drill) => shuffle(factors, random).map((f) => ({ drill, gain: centre * f })));
+}
+
+// Some drills give higher scores than others. In the first round every drill meets the
+// same speeds, so its average there shows how easy that drill is.
+export function level(blocks, first) {
+  const mean = (list) => list.reduce((t, b) => t + b.score, 0) / list.length;
+  const start = blocks.slice(0, first);
+  const all = mean(start);
+  return blocks.map((b) => ({ gain: b.gain, score: b.score - mean(start.filter((s) => s.drill === b.drill)) + all }));
 }
 
 // Least squares for y = a + b x + c x^2, with x = ln(gain) around its mean.
