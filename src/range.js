@@ -33,7 +33,17 @@ export async function startGyro() {
   return null;
 }
 
+// Still targets all around, to judge the turning speed by.
+function matchScene(view) {
+  const gap = view > 40 ? 20 : view / 4;
+  const targets = [];
+  for (let i = -12; i <= 12; i++) targets.push({ yaw: i * gap, pitch: (i % 2 ? 0.03 : -0.03) * view, size: 0.022 * view });
+  return { targets, pops: [], free: true, left: 0, update() {}, shoot() {} };
+}
+
 // Runs tries until next() returns null. next() gives {drill, gain, name, hint, intro, warmup, after}.
+// A step with match: {start} has no try: he turns the dial until it feels right, and
+// onScore gets the speed he chose.
 // after: seconds left in this drill after the try, for the timer.
 // onScore gets each finished, scored try. onEnd gets "done", "stopped" or "nogyro".
 export function runRange({ input, view, next, onScore, onEnd }) {
@@ -53,11 +63,28 @@ export function runRange({ input, view, next, onScore, onEnd }) {
   let quiet = 0;
   let count = readings;
 
+  const dial = $("dial");
+  const knob = dial.querySelector("input");
+  // The dial covers 6 times slower to 6 times faster than the first guess.
+  const dialGain = () => current.match.centre * 6 ** (Number(knob.value) / 100);
+  dial.onclick = (e) => {
+    const nudge = Number(e.target.dataset?.turn ?? 0);
+    if (nudge) knob.value = Number(knob.value) + nudge * 2;
+    if (e.target.id === "same" && block) { onScore(dialGain()); prepare(); }
+  };
   const say = (a, b = "") => { title.textContent = a; text.textContent = b; };
   function prepare() {
     current = next();
     if (!current) return end("done");
     block = null;
+    dial.hidden = !current.match;
+    range.classList.toggle("matching", !!current.match);
+    if (current.match) {
+      knob.value = Math.round((100 * Math.log(current.match.start)) / Math.log(6));
+      wait = 0;
+      $("fire").hidden = true;
+      return say(current.name, current.hint);
+    }
     wait = current.intro ? 3.5 : 0.9;
     $("fire").hidden = !(current.drill === "targets" || current.drill === "small");
     say(current.intro ? current.name : "New speed", current.intro ? current.hint : "");
@@ -70,11 +97,13 @@ export function runRange({ input, view, next, onScore, onEnd }) {
     range.removeEventListener("pointercancel", up);
     document.removeEventListener("visibilitychange", hidden);
     $("stop").onclick = null;
+    dial.onclick = null;
     range.hidden = true;
     onEnd(why);
   }
   const down = (e) => {
-    if (e.target.closest("#stop")) return;
+    if (e.target.closest("#stop, #dial")) return;
+    if (input === "gyro" && current.match) { cam = { yaw: 0, pitch: 0 }; return; }
     if (input === "gyro" || e.target.closest("#fire")) {
       block?.shoot(cam);
       return;
@@ -126,12 +155,13 @@ export function runRange({ input, view, next, onScore, onEnd }) {
       wait -= dt;
       cam = { yaw: 0, pitch: 0 };
       if (wait <= 0) {
-        block = createBlock({ drill: current.drill, view });
-        say("");
+        block = current.match ? matchScene(view) : createBlock({ drill: current.drill, view });
+        if (!current.match) say("");
       }
     } else {
-      cam.yaw += turn.right * current.gain;
-      cam.pitch = Math.min(85, Math.max(-85, cam.pitch + turn.up * current.gain));
+      const gain = current.match ? dialGain() : current.gain;
+      cam.yaw += turn.right * gain;
+      cam.pitch = Math.min(85, Math.max(-85, cam.pitch + turn.up * gain));
       block.update(dt, cam);
       if (block.done) {
         if (!current.warmup) onScore(block.score);
@@ -140,7 +170,7 @@ export function runRange({ input, view, next, onScore, onEnd }) {
       }
     }
     const left = current.after + (block ? block.left : 7);
-    $("count").textContent = `${current.warmup ? "Warm-up" : "Time"} ${Math.ceil(left)}`;
+    $("count").textContent = current.label ?? `${current.warmup ? "Warm-up" : "Time"} ${Math.ceil(left)}`;
     drawRoom(ctx, w, h, cam, view, block);
   }
 

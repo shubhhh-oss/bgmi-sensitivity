@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { estimateScope, fitGain, sliderFor, turnFromCompass } from "../src/calibration.js";
+import { combineMatches, estimateScope, fitGain, gainFromTurn, guessGain, sliderFor, turnFromCompass, turnFromGain } from "../src/calibration.js";
 import { createBlock, errorTo } from "../src/drills.js";
 import { camera, direction } from "../src/room.js";
 import { adjust, buildTable } from "../src/results.js";
@@ -22,6 +22,17 @@ test("slider maths", () => {
   expect(sliderFor(1.8, fit, 400)).toEqual({ value: 150, capped: false });
   expect(sliderFor(9, fit, 400)).toEqual({ value: 400, capped: true });
   expect(fitGain([{ slider: 100, gain: 2 }, { slider: 200, gain: 2.5 }]).linear).toBe(false);
+});
+test("matching by feel", () => {
+  const { gain, apart } = combineMatches([2, 4.5]);
+  expect(gain).toBeCloseTo(3);
+  expect(apart).toBeCloseTo(1.25);
+  for (const input of ["gyro", "touch"]) expect(gainFromTurn(input, turnFromGain(input, 3))).toBeCloseTo(3);
+  expect(guessGain("gyro", 300, 1)).toBeCloseTo(3);
+  expect(guessGain("gyro", 100, 0.5, { slider: 300, gain: 6 })).toBeCloseTo(1);
+  // 300% matched at 3, best speed 10% slower: the tool says 270%
+  const fit = fitGain([{ slider: 300, gain: gainFromTurn("gyro", turnFromGain("gyro", 3)) }]);
+  expect(sliderFor(2.7, fit, 400).value).toBe(270);
 });
 test("in-between scopes stay between their neighbours", () => {
   const a = [{ zoom: 1.3, value: 300 }, { zoom: 3, value: 200 }, { zoom: 6, value: 100 }];

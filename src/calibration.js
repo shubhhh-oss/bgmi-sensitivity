@@ -9,6 +9,20 @@ export function turnFromCompass(before, after, circles = 0) {
 
 export const gainFromTurn = (input, turn) => turn / (input === "gyro" ? PHONE_TURN : SWIPE_PART);
 
+export const turnFromGain = (input, gain) => gain * (input === "gyro" ? PHONE_TURN : SWIPE_PART);
+
+// Match by feel: he sets the speed twice, once coming from slow and once from fast.
+// The middle of the two cancels the pull of the starting point.
+export function combineMatches([a, b]) {
+  return { gain: Math.sqrt(a * b), apart: Math.max(a, b) / Math.min(a, b) - 1 };
+}
+
+// Only where the dial starts, never a result: an earlier match if there is one.
+export function guessGain(input, slider, narrow, known = null) {
+  const perPercent = known ? known.gain / known.slider : input === "gyro" ? 0.01 : 1.2;
+  return slider * perPercent * narrow;
+}
+
 // One point assumes the slider is proportional. Two points check that.
 export function fitGain(points) {
   const sorted = [...points].sort((p, q) => p.slider - q.slider);

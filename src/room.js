@@ -81,6 +81,7 @@ export function drawRoom(ctx, w, h, cam, view, block) {
   for (const t of block?.targets ?? []) {
     const s = onScreen(t);
     if (!s) {
+      if (block.free) continue;
       // an arrow at the edge shows the way
       const [dx, dy] = [t.yaw - cam.yaw, cam.pitch - t.pitch];
       const turn = Math.atan2(dy, dx);

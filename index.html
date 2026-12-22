@@ -17,6 +17,14 @@
   <p id="count"></p>
   <button id="fire" class="plain">Fire</button>
   <button id="stop" class="plain">Stop</button>
+  <div id="dial" hidden>
+    <span>Slower</span>
+    <button class="plain" data-turn="-1" aria-label="A little slower">−</button>
+    <input type="range" min="-100" max="100" step="1" aria-label="Turning speed">
+    <button class="plain" data-turn="1" aria-label="A little faster">+</button>
+    <span>Faster</span>
+    <button id="same">Feels the same</button>
+  </div>
   <div id="message"><h2></h2><p></p></div>
 </section>
 <script type="module" src="src/app.js"></script>

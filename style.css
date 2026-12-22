@@ -70,3 +70,11 @@ summary { min-height: 44px; line-height: 44px; }
 #message p { color: #e2e2e2; }
 .big { font-size: 64px; line-height: 1.1; font-weight: 600; color: #f4f4f4; font-variant-numeric: tabular-nums; }
 #message h2 { font-size: 20px; font-weight: 600; }
+
+#dial { position: absolute; left: calc(28px + env(safe-area-inset-left)); right: calc(28px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 12px; }
+#dial button { flex: none; background: rgba(11,11,11,.45); padding: 0 16px; }
+#dial #same { background: #f4f4f4; }
+#dial input { flex: 1; min-width: 60px; min-height: 46px; margin: 0; padding: 0; border: 0; background: none; appearance: none; -webkit-appearance: none; }
+#dial input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #8a8a8a; }
+#dial input::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -13px; border-radius: 50%; background: #f4f4f4; }
+#range.matching #message { top: calc(46px + env(safe-area-inset-top)); bottom: auto; padding-inline: 150px; }
